@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>Mini Industrial Simulation</title>
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            background-color: #222;
+            color: #fff;
+            font-family: sans-serif;
+            overflow: hidden;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+        #ui-container {
+            position: absolute;
+            top: 10px;
+            left: 10px;
+            background: rgba(0,0,0,0.7);
+            padding: 10px;
+            border-radius: 5px;
+            font-size: 14px;
+            z-index: 10;
+        }
+        #toolbar {
+            position: absolute;
+            bottom: 20px;
+            left: 50%;
+            transform: translateX(-50%);
+            display: flex;
+            gap: 10px;
+            background: rgba(0,0,0,0.8);
+            padding: 10px;
+            border-radius: 8px;
+            z-index: 10;
+        }
+        .btn {
+            background: #444;
+            color: white;
+            border: 2px solid #666;
+            padding: 12px 18px;
+            border-radius: 5px;
+            cursor: pointer;
+            font-weight: bold;
+            font-size: 14px;
+            touch-action: manipulation;
+        }
+        .btn.active {
+            background: #007acc;
+            border-color: #00bfff;
+        }
+        canvas {
+            display: block;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="ui-container">
+        <div>インゴット (資金): <span id="money-display">0</span></div>
+        <div style="font-size: 11px; margin-top:5px; color:#aaa;">※ 採掘機 → ベルト → 精錬所の順に繋ごう</div>
+    </div>
+
+    <div id="toolbar">
+        <button class="btn active" onclick="selectTool('miner', this)">採掘機</button>
+        <button class="btn" onclick="selectTool('belt', this)">ベルト(右方向)</button>
+        <button class="btn" onclick="selectTool('smelter', this)">精錬所</button>
+        <button class="btn" onclick="selectTool('eraser', this)" style="color:#ff6b6b;">撤去</button>
+    </div>
+
+    <canvas id="gameCanvas"></canvas>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+
+        // 画面サイズ合わせ
+        canvas.width = window.innerWidth;
+        canvas.height = window.innerHeight;
+
+        // グリッド設定
+        const TILE_SIZE = 60; 
+        const COLS = Math.floor(canvas.width / TILE_SIZE);
+        const ROWS = Math.floor(canvas.height / TILE_SIZE);
+
+        // ゲーム状態
+        let money = 0;
+        let currentTool = 'miner';
+        
+        // マップデータ (2次元配列)
+        const grid = [];
+        for(let r=0; r<ROWS; r++) {
+            grid[r] = [];
+            for(let c=0; c<COLS; c++) {
+                grid[r][c] = { type: null, item: null, timer: 0 };
+            }
+        }
+
+        // ツール選択
+        function selectTool(tool, element) {
+            currentTool = tool;
+            document.querySelectorAll('.btn').forEach(b => b.classList.remove('active'));
+            element.classList.add('active');
+        }
+
+        // タップ・クリックイベント処理
+        function handlePress(e) {
+            const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+            const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+            
+            const c = Math.floor(clientX / TILE_SIZE);
+            const r = Math.floor(clientY / TILE_SIZE);
+
+            if(r >= 0 && r < ROWS && c >= 0 && c < COLS) {
+                if(currentTool === 'eraser') {
+                    grid[r][c] = { type: null, item: null, timer: 0 };
+                } else {
+                    // 上書き配置
+                    grid[r][c].type = currentTool;
+                    grid[r][c].timer = 0;
+                }
+            }
+        }
+
+        window.addEventListener('mousedown', handlePress);
+        window.addEventListener('touchstart', handlePress, {passive: true});
+
+        // メインゲームループ (1秒間に30回更新)
+        setInterval(() => {
+            updateLogic();
+            drawGame();
+        }, 1000 / 30);
+
+        // ロジック更新
+        function updateLogic() {
+            for(let r=0; r<ROWS; r++) {
+                for(let c=0; c<COLS; c++) {
+                    const cell = grid[r][c];
+                    
+                    if(!cell.type) continue;
+
+                    // 1. 採掘機の挙動（一定時間ごとに右隣へ粗鉱を出力）
+                    if(cell.type === 'miner') {
+                        cell.timer++;
+                        if(cell.timer >= 60) { // 約2秒に1回
+                            if(c + 1 < COLS && grid[r][c+1].type === 'belt' && !grid[r][c+1].item) {
+                                grid[r][c+1].item = 'ore';
+                                cell.timer = 0;
+                            }
+                        }
+                    }
+
+                    // 2. ベルトコンベアの挙動（右方向へアイテムを流す）
+                    if(cell.type === 'belt' && cell.item) {
+                        if(c + 1 < COLS) {
+                            const nextCell = grid[r][c+1];
+                            // 隣が空いているベルト、または精錬所なら移動
+                            if((nextCell.type === 'belt' && !nextCell.item) || nextCell.type === 'smelter') {
+                                if(nextCell.type === 'smelter') {
+                                    // 精錬所に搬入
+                                    if(!nextCell.item) nextCell.item = cell.item;
+                                } else {
+                                    nextCell.item = cell.item;
+                                }
+                                cell.item = null;
+                            }
+                        }
+                    }
+
+                    // 3. 精錬所の挙動（鉱石を消費して資金プラス）
+                    if(cell.type === 'smelter' && cell.item === 'ore') {
+                        cell.timer++;
+                        if(cell.timer >= 45) { // 約1.5秒で精錬完了
+                            money += 10;
+                            document.getElementById('money-display').innerText = money;
+                            cell.item = null;
+                            cell.timer = 0;
+                        }
+                    }
+                }
+            }
+        }
+
+        // 描画処理
+        function drawGame() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            for(let r=0; r<ROWS; r++) {
+                for(let c=0; c<COLS; c++) {
+                    const x = c * TILE_SIZE;
+                    const y = r * TILE_SIZE;
+                    const cell = grid[r][c];
+
+                    // グリッド線
+                    ctx.strokeStyle = '#333';
+                    ctx.strokeRect(x, y, TILE_SIZE, TILE_SIZE);
+
+                    // 施設ごとの描画
+                    if(cell.type === 'miner') {
+                        ctx.fillStyle = '#e67e22'; // オレンジ
+                        ctx.fillRect(x+4, y+4, TILE_SIZE-8, TILE_SIZE-8);
+                        ctx.fillStyle = '#fff';
+                        ctx.font = '10px sans-serif';
+                        ctx.fillText('採掘機', x+12, y+35);
+                    } 
+                    else if(cell.type === 'belt') {
+                        ctx.fillStyle = '#7f8c8d'; // グレー
+                        ctx.fillRect(x+2, y+15, TILE_SIZE-4, TILE_SIZE-30);
+                        // 進行方向矢印
+                        ctx.fillStyle = '#bdc3c7';
+                        ctx.fillText('▶', x+25, y+35);
+                    } 
+                    else if(cell.type === 'smelter') {
+                        ctx.fillStyle = '#e74c3c'; // 赤
+                        ctx.fillRect(x+4, y+4, TILE_SIZE-8, TILE_SIZE-8);
+                        ctx.fillStyle = '#fff';
+                        ctx.font = '10px sans-serif';
+                        ctx.fillText('精錬所', x+12, y+35);
+                    }
+
+                    // 運ばれているアイテムの描画
+                    if(cell.item === 'ore') {
+                        ctx.beginPath();
+                        ctx.arc(x + TILE_SIZE/2, y + TILE_SIZE/2, 8, 0, Math.PI*2);
+                        ctx.fillStyle = '#f1c40f'; // 黄色の原料球
+                        ctx.fill();
+                    }
+                }
+            }
+        }
+    </script>
+</body>
+</html>
